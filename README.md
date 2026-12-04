@@ -1,50 +1,126 @@
-# dyno_flow
+# Dyno Flow
 
-A new Flutter project.
+Agendamento e testes de dinamômetro para oficina. Monorepo com:
 
-## Prévia isolada do histórico
+| Pasta | O que é |
+|---|---|
+| `apps/web` | Front-end em **React + Vite + TypeScript (TSX)** |
+| `apps/api` | API em **NestJS**, com Firebase Admin (Auth + Firestore) |
 
-Na raiz do projeto, abra a prévia no Chrome:
+O Firebase continua sendo o banco e o login (projeto `motorart-26fa4`), mas
+agora **só a API acessa o banco**. O navegador usa o Firebase apenas para
+entrar na conta e manda o token para a API, que confere login, status e papel
+(admin, operador, cliente) em cada requisição.
+
+## Requisitos
+
+- Node.js 22 ou mais novo
+- Credencial de administrador do Firebase (conta de serviço) para usar dados
+  reais, **ou** os emuladores locais (precisam de Java 21+)
+
+## Instalação
 
 ```powershell
-flutter run -d chrome -t lib/dyno_history_preview.dart
+npm install
 ```
 
-Escolha **Histórico com registros** ou **Estado vazio**. O botão **Voltar**
-retorna à seleção da prévia. Essa entrada usa somente dados fictícios e não
-inicializa nem chama Firebase.
+## Rodar com o Firebase real
 
-## Teste local do salvamento de orçamento
-
-O modo de emuladores é opt-in e só funciona em builds de debug. A configuração
-normal do app continua usando as opções Firebase padrão.
-
-1. Deixe o Firestore Emulator rodando na porta `8080`. Em outro terminal,
-   inicie somente o Auth Emulator, sem reiniciar o Firestore:
+1. No console do Firebase: Configurações do projeto › Contas de serviço ›
+   **Gerar nova chave privada**. Guarde o JSON fora do repositório.
+2. Copie `apps/api/.env.example` para `apps/api/.env` e aponte
+   `GOOGLE_APPLICATION_CREDENTIALS` para o JSON.
+3. Suba API e front-end juntos:
 
    ```powershell
-   firebase emulators:start --only auth --project demo-dyno-flow-wolwik
+   npm run dev
    ```
 
-2. Na raiz do projeto, crie a conta local e a ordem de teste:
+   - Front-end: http://localhost:5173
+   - API: http://localhost:3000/api (o Vite repassa `/api` para ela)
 
-   ```powershell
-   npm.cmd run seed:emulator-ui-test
-   ```
+## Rodar só com dados locais (emuladores)
 
-   O comando mostra o e-mail e a senha do operador de teste. Os dados são
-   gravados apenas nos emuladores.
+```powershell
+npm run emulators
+```
 
-3. Abra o app no Chrome com a conexão local habilitada:
+Em outro terminal, prepare contas e dados de exemplo:
 
-   ```powershell
-   flutter run -d chrome --dart-define=USE_FIREBASE_EMULATORS=true
-   ```
+```powershell
+npm run seed -w @dyno-flow/api
+```
 
-   Para Android Emulator, use `flutter run` com o mesmo `--dart-define`; o app
-   conecta ao host `10.0.2.2`. Não use esse define em builds publicados.
+Depois configure os dois lados para os emuladores:
 
-4. Entre com as credenciais exibidas pelo comando de preparo. Abra a ordem
-   `ui-budget-test`, informe mão de obra e/ou uma peça e toque em **Salvar
-   orçamento**. A mensagem de sucesso confirma a gravação no Firestore
-   Emulator.
+- `apps/api/.env`: `FIREBASE_PROJECT_ID=demo-dyno-flow`,
+  `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`,
+  `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`
+- `apps/web/.env.local`: `VITE_USE_FIREBASE_EMULATORS=true`
+
+e rode `npm run dev`. O seed mostra os e-mails e a senha das contas locais.
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `npm run dev` | API + front-end em modo desenvolvimento |
+| `npm run build` | Compila a API (`apps/api/dist`) e o site (`apps/web/dist`) |
+| `npm test` | Testes da API e do front-end (Vitest) |
+| `npm run typecheck` | Checagem de tipos nos dois projetos |
+
+## Rotas da API
+
+Todas começam com `/api` e exigem `Authorization: Bearer <token do Firebase>`,
+exceto as marcadas como públicas.
+
+| Método | Rota | Quem |
+|---|---|---|
+| GET | `/health` | público |
+| POST | `/auth/register` | público (conta nasce pendente) |
+| GET | `/users/me` | logado (mesmo pendente) |
+| GET | `/users/pending`, `/users/pending/count` | admin |
+| PATCH | `/users/:uid/review` | admin |
+| POST | `/orders` · GET `/orders/mine` | cliente, admin |
+| GET | `/orders?status=` · `/orders/:id` | operador, admin |
+| PATCH | `/orders/:id/status` | operador, admin |
+| PUT | `/orders/:id/budget` | operador, admin (o total é calculado no servidor) |
+| GET | `/budgets` · PATCH `/budgets/:id/send` | admin |
+| GET/POST | `/dyno-reports` | operador, admin |
+
+## Telas
+
+| Endereço | Tela | Quem |
+|---|---|---|
+| `/login`, `/cadastro` | Entrar e criar conta | todos |
+| `/cliente` | Novo agendamento | cliente |
+| `/operador` | Agendamentos (pendentes/aprovados/recusados) | operador, admin |
+| `/operador/ordens/:id` | Detalhe da ordem e orçamento | operador, admin |
+| `/operador/dinamometro` | Teste de dinamômetro (simulação ou arquivo CSV/TXT) | operador, admin |
+| `/operador/historico` | Histórico de testes | operador, admin |
+| `/admin` | Painel gerencial | admin |
+| `/admin/pendentes` | Cadastros pendentes | admin |
+| `/admin/orcamentos` | Orçamentos | admin |
+
+## Publicar
+
+```powershell
+npm run build
+firebase deploy --only hosting,firestore:rules
+```
+
+O site estático vai para o Firebase Hosting. **A API precisa de um servidor
+Node próprio** (ex.: Cloud Run, Render, Railway) com a credencial de serviço;
+defina `VITE_API_URL` no build do site com o endereço dela e `WEB_ORIGIN` na
+API com o endereço do site.
+
+## Pendências conhecidas
+
+- **Painel gerencial com dados de exemplo**: faturamento, gráficos e fluxo de
+  caixa ainda são fixos no código (`AdminDashboardPage.tsx`), como no app
+  Flutter. Não há coleção de financeiro no Firestore.
+- **Regras do Firestore fechadas**: `firestore.rules` bloqueia todo acesso
+  direto do navegador. Publique as regras **junto** com a nova versão; o app
+  Flutter antigo para de funcionar com elas.
+- **Histórico do dinamômetro** agora é salvo na coleção `dyno_reports` (antes
+  ficava só na memória e sumia ao fechar o app).

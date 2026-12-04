@@ -1,72 +1,13 @@
 rules_version = '2';
+
+// Todo acesso aos dados passa pela API (apps/api), que usa o SDK de
+// administrador e confere login, status e papel de cada pessoa.
+// O SDK de administrador ignora estas regras; elas só bloqueiam o acesso
+// direto do navegador ao banco, que o app não usa mais.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
-    }
-
-    function myDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid));
-    }
-
-    function isApproved() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && myDoc().data.status == 'liberado';
-    }
-
-    function isAdmin() {
-      return isApproved() && myDoc().data.role == 'admin';
-    }
-
-    function isOperatorOrAdmin() {
-      return isApproved()
-        && myDoc().data.role in ['operador', 'operator', 'admin'];
-    }
-
-    match /users/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow list: if isAdmin();
-
-      allow create: if signedIn()
-        && request.auth.uid == uid
-        && request.resource.data.uid == uid
-        && request.resource.data.status == 'pendente'
-        && request.resource.data.role in ['cliente', 'operador']
-        && request.resource.data.keys().hasOnly([
-          'uid', 'email', 'display_name', 'phone_number',
-          'role', 'status', 'created_time', 'vehicle_plate'
-        ]);
-
-      allow update: if isAdmin();
-      allow delete: if false;
-    }
-
-    match /appointments/{id} {
-      allow read, write: if isApproved();
-    }
-
-    match /vehicles/{id} {
-      allow read, write: if isApproved();
-    }
-
-    match /dyno_reports/{id} {
-      allow read, write: if isApproved();
-    }
-
-    match /budgets/{id} {
-      allow read: if isAdmin();
-      allow update: if isAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && request.resource.data.status == 'waitingClient';
-      allow create, delete: if false;
-    }
-
-    match /ordens_de_servico/{id} {
-      allow update: if isOperatorOrAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'pecasUtilizadas', 'valorPecas', 'valorMaoDeObra'
-        ]);
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
