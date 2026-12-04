@@ -1,21 +1,20 @@
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { formatMoney } from '../lib/format';
-import type { Budget, BudgetStatus } from '../lib/types';
+import { budgetStatus } from '../lib/status';
+import type { Budget } from '../lib/types';
 import { useResource } from '../lib/useResource';
 import { Button } from '../ui/Button';
 import { useToast } from '../ui/Toast';
-import { colors, Info, Message, PageHeader, PageSpinner, StatusTag } from '../ui/ui';
-
-const statusInfo: Record<BudgetStatus, { text: string; color: string }> = {
-  approved: { text: 'Aprovado', color: colors.green },
-  waitingClient: { text: 'Aguardando cliente', color: colors.orange },
-  awaitingValues: { text: 'Aguardando valores', color: colors.muted },
-};
+import { colors, Info, Message, PageHeader, Skeleton, StatusTag } from '../ui/ui';
 
 export function BudgetsPage() {
   const toast = useToast();
-  const { data: budgets, setData, error, loading } = useResource(() => api.budgets(), []);
+  const { data: budgets, setData, error, loading, reload } = useResource(
+    () => api.budgets(),
+    [],
+    'budgets',
+  );
   const [sending, setSending] = useState<string | null>(null);
 
   const approved = budgets?.filter((b) => b.status === 'approved').length ?? 0;
@@ -26,12 +25,9 @@ export function BudgetsPage() {
     try {
       const updated = await api.sendBudget(budget.id);
       setData((current) => current?.map((b) => (b.id === updated.id ? updated : b)) ?? null);
-      toast(`Orçamento de ${budget.vehicle} enviado para aprovação do cliente.`, 'success');
+      toast(`Orçamento de ${budget.vehicle} enviado para o cliente aprovar.`, 'success');
     } catch (err) {
-      toast(
-        `Erro ao atualizar orçamento: ${err instanceof ApiError ? err.message : 'erro inesperado'}`,
-        'error',
-      );
+      toast(`Erro ao enviar orçamento: ${err instanceof ApiError ? err.message : 'erro inesperado'}`, 'error');
     } finally {
       setSending(null);
     }
@@ -42,76 +38,75 @@ export function BudgetsPage() {
       <div className="container">
         <PageHeader
           title="Orçamentos"
-          subtitle="Envie os valores para aprovação do cliente"
-          back={{ label: 'Voltar ao painel', to: '/admin' }}
-          actions={
-            <>
-              <Counter label="Aguardando" value={waiting} color={colors.orange} />
-              <Counter label="Aprovados" value={approved} color={colors.green} />
-            </>
-          }
+          subtitle="Envie os valores para o cliente aprovar."
         />
 
+        {budgets && budgets.length > 0 && (
+          <div className="stats" style={{ marginBottom: 16 }}>
+            <div className="stat">
+              <span className="label">Em andamento</span>
+              <span className="stat__value" style={{ color: colors.orange }}>
+                {waiting}
+              </span>
+            </div>
+            <div className="stat">
+              <span className="label">Aprovados</span>
+              <span className="stat__value" style={{ color: colors.green }}>
+                {approved}
+              </span>
+            </div>
+          </div>
+        )}
+
         {loading && !budgets ? (
-          <PageSpinner />
+          <Skeleton count={2} height={180} />
         ) : error ? (
-          <Message icon="quote" color={colors.error} title="Não foi possível carregar" detail={error} />
+          <Message
+            icon="error"
+            color={colors.error}
+            title="Não foi possível carregar"
+            detail={error}
+            action={<Button onClick={() => void reload()}>Tentar de novo</Button>}
+          />
         ) : !budgets?.length ? (
-          <Message icon="quote" title="Nenhum orçamento" detail="Nenhum orçamento encontrado." />
+          <Message icon="quote" title="Nenhum orçamento" detail="Os orçamentos criados aparecem aqui." />
         ) : (
           <div className="cards-2">
             {budgets.map((budget) => {
-              const info = statusInfo[budget.status];
+              const status = budgetStatus[budget.status];
               return (
-                <article key={budget.id} className="card" style={{ '--accent': info.color } as CSSProperties}>
-                  <div className="card__head" style={{ flexWrap: 'wrap' }}>
-                    <h2 className="card__title" style={{ fontSize: 32 }}>
-                      {budget.client}
-                    </h2>
-                    <StatusTag label={info.text} color={info.color} />
+                <article key={budget.id} className="card" aria-label={`Orçamento de ${budget.client}`}>
+                  <div className="card__head">
+                    <h2 className="card__title">{budget.client}</h2>
+                    <StatusTag label={status.label} color={status.color} />
                   </div>
-                  <div className="stack" style={{ gap: 16, marginTop: 20 }}>
+                  <div className="info-grid">
                     <Info label="Veículo" value={budget.vehicle} />
                     <Info label="Serviço" value={budget.service} />
                   </div>
                   <hr className="divider" />
-                  <div className="row">
-                    <span className="label" style={{ flex: 1, fontSize: 12 }}>
-                      Mão de obra
-                    </span>
-                    <span className="display" style={{ fontSize: 34, color: 'var(--green)' }}>
-                      {formatMoney(budget.labor)}
-                    </span>
-                  </div>
-                  {budget.status === 'awaitingValues' && (
-                    <div style={{ marginTop: 18 }}>
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 12 }}>
+                    <div>
+                      <span className="label">Mão de obra</span>
+                      <div className="money">{formatMoney(budget.labor)}</div>
+                    </div>
+                    {budget.status === 'awaitingValues' && (
                       <Button
                         kind="primary"
                         icon="send"
-                        block
-                        style={{ height: 52, fontSize: 20, letterSpacing: 2 }}
                         loading={sending === budget.id}
                         onClick={() => void send(budget)}
                       >
-                        Enviar para aprovação
+                        Enviar ao cliente
                       </Button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </article>
               );
             })}
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function Counter({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <div className="counter" style={{ '--accent': color } as CSSProperties}>
-      <span className="display">{value}</span>
-      <span className="label">{label}</span>
     </div>
   );
 }

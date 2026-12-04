@@ -7,6 +7,7 @@ import { DynoReportsModule } from './dyno-reports/dyno-reports.module';
 import { FirebaseModule } from './firebase/firebase.module';
 import { HealthController } from './health.controller';
 import { OrdersModule } from './orders/orders.module';
+import { StatsModule } from './stats/stats.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -17,6 +18,7 @@ import { UsersModule } from './users/users.module';
     OrdersModule,
     BudgetsModule,
     DynoReportsModule,
+    StatsModule,
   ],
   controllers: [HealthController],
   providers: [

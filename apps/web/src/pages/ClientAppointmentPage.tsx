@@ -1,26 +1,19 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { api, ApiError } from '../lib/api';
 import { toDateInput } from '../lib/format';
 import { Button } from '../ui/Button';
 import { Icon } from '../ui/Icon';
 import { useToast } from '../ui/Toast';
-import { PageHeader, Panel, TextField } from '../ui/ui';
+import { focusFirstError, PageHeader, Panel, TextField } from '../ui/ui';
 
 const fields = [
-  { key: 'nomeCliente', label: 'Nome do cliente', hint: 'Informe o nome completo' },
-  { key: 'modeloCarro', label: 'Modelo do carro', hint: 'Ex: BMW 320' },
-  { key: 'placa', label: 'Placa', hint: 'Ex: ABC1D23', plate: true },
-  {
-    key: 'tipoCombustivel',
-    label: 'Tipo de combustível',
-    hint: 'Ex: Etanol, Gasolina Podium, Metanol',
-  },
-  {
-    key: 'servicoExecutar',
-    label: 'Modificações do carro',
-    hint: 'Ex: Stage 2, Intake, Downpipe, Turbo',
-  },
+  { key: 'nomeCliente', label: 'Seu nome', hint: 'Nome completo', autoComplete: 'name' },
+  { key: 'modeloCarro', label: 'Modelo do carro', hint: 'Ex.: BMW 320i' },
+  { key: 'placa', label: 'Placa', hint: 'ABC1D23', plate: true },
+  { key: 'tipoCombustivel', label: 'Combustível', hint: 'Ex.: etanol, gasolina Podium, metanol' },
+  { key: 'servicoExecutar', label: 'Modificações do carro', hint: 'Ex.: stage 2, intake, downpipe, turbo' },
 ] as const;
 
 type Key = (typeof fields)[number]['key'];
@@ -38,20 +31,20 @@ function defaultDate(): string {
 }
 
 export function ClientAppointmentPage() {
-  const { profile, signOut } = useAuth();
+  const { profile } = useAuth();
+  const navigate = useNavigate();
   const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
 
-  const emptyForm = (): Record<Key, string> => ({
+  const [form, setForm] = useState<Record<Key, string>>(() => ({
     nomeCliente: profile?.displayName ?? '',
     modeloCarro: '',
     placa: profile?.vehiclePlate ?? '',
     tipoCombustivel: '',
     servicoExecutar: '',
-  });
-
-  const [form, setForm] = useState<Record<Key, string>>(emptyForm);
+  }));
   const [errors, setErrors] = useState<Partial<Record<Key | 'when', string>>>({});
-  const [date, setDate] = useState(() => defaultDate());
+  const [date, setDate] = useState(defaultDate);
   const [time, setTime] = useState(DEFAULT_TIME);
   const [saving, setSaving] = useState(false);
 
@@ -70,10 +63,13 @@ export function ClientAppointmentPage() {
     if (Number.isNaN(scheduled.getTime())) {
       found.when = 'Escolha a data e o horário.';
     } else if (scheduled.getTime() < Date.now()) {
-      found.when = 'Escolha uma data e horário que ainda não passaram.';
+      found.when = 'Esse horário já passou. Escolha outro.';
     }
     setErrors(found);
-    if (Object.keys(found).length) return;
+    if (Object.keys(found).length) {
+      focusFirstError(formRef.current ?? document);
+      return;
+    }
 
     setSaving(true);
     try {
@@ -85,103 +81,84 @@ export function ClientAppointmentPage() {
         servicoExecutar: form.servicoExecutar.trim(),
         dataAgendamento: scheduled.toISOString(),
       });
-      toast('Agendamento enviado para aprovação.', 'success');
-      setForm(emptyForm());
-      setDate(defaultDate());
-      setTime(DEFAULT_TIME);
+      toast('Pedido enviado. A equipe vai analisar e confirmar.', 'success');
+      navigate('/cliente/agendamentos');
     } catch (error) {
       toast(
         error instanceof ApiError
-          ? `Não foi possível salvar o agendamento: ${error.message}`
-          : 'Não foi possível salvar o agendamento.',
+          ? `Não foi possível enviar: ${error.message}`
+          : 'Não foi possível enviar o agendamento.',
         'error',
       );
-    } finally {
       setSaving(false);
     }
   }
 
   return (
-    <form onSubmit={submit} noValidate className="stack" style={{ minHeight: '100vh' }}>
-      <div className="page" style={{ flex: 1 }}>
-        <div className="container form">
-          <PageHeader
-            title="Novo agendamento"
-            subtitle="Agende a sua puxada no dinamômetro"
-            actions={
-              <Button icon="logout" onClick={() => void signOut()}>
-                Sair
-              </Button>
-            }
-          />
+    <div className="page">
+      <div className="container form">
+        <PageHeader title="Novo agendamento" subtitle="Reserve um horário no dinamômetro." />
 
-          <div className="stack" style={{ gap: 18 }}>
-            <Panel title="Dados do carro">
-              {fields.map((field) => (
-                <TextField
-                  key={field.key}
-                  label={field.label}
-                  placeholder={field.hint}
-                  plate={'plate' in field}
-                  value={form[field.key]}
-                  onChange={(e) =>
-                    setForm((current) => ({ ...current, [field.key]: e.target.value }))
-                  }
-                  error={errors[field.key]}
-                />
-              ))}
-            </Panel>
+        <form ref={formRef} onSubmit={submit} noValidate className="stack" style={{ gap: 16 }}>
+          <Panel title="Carro">
+            {fields.map((field) => (
+              <TextField
+                key={field.key}
+                label={field.label}
+                placeholder={field.hint}
+                plate={'plate' in field}
+                autoComplete={'autoComplete' in field ? field.autoComplete : 'off'}
+                maxLength={'plate' in field ? 8 : undefined}
+                value={form[field.key]}
+                onChange={(e) => setForm((current) => ({ ...current, [field.key]: e.target.value }))}
+                error={errors[field.key]}
+              />
+            ))}
+          </Panel>
 
-            <Panel title="Data e horário">
-              <div className="grid-2">
-                <label className="schedule-card">
-                  <span className="schedule-card__texts">
-                    <span className="label">Data</span>
-                    <input
-                      type="date"
-                      required
-                      min={today}
-                      max={lastDay}
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </span>
-                  <Icon name="calendar" />
-                </label>
-                <label className="schedule-card">
-                  <span className="schedule-card__texts">
-                    <span className="label">Hora</span>
-                    <input
-                      type="time"
-                      required
-                      value={time}
-                      onChange={(e) => setTime(e.target.value)}
-                    />
-                  </span>
-                  <Icon name="schedule" />
-                </label>
-              </div>
-              {errors.when && (
-                <p className="field__error" role="alert" style={{ marginTop: 10 }}>
-                  {errors.when}
-                </p>
-              )}
-              <div className="notice" style={{ marginTop: 20 }}>
-                <strong>Aguardando aprovação</strong>
-                Seu pedido será enviado para a nossa equipe para análise.
-              </div>
-            </Panel>
+          <Panel title="Data e horário">
+            <div className="grid-2">
+              <label className="schedule-card">
+                <span className="schedule-card__texts">
+                  <span className="label">Data</span>
+                  <input
+                    type="date"
+                    required
+                    min={today}
+                    max={lastDay}
+                    value={date}
+                    aria-invalid={Boolean(errors.when)}
+                    onChange={(e) => setDate(e.target.value)}
+                  />
+                </span>
+                <Icon name="calendar" />
+              </label>
+              <label className="schedule-card">
+                <span className="schedule-card__texts">
+                  <span className="label">Horário</span>
+                  <input type="time" required value={time} onChange={(e) => setTime(e.target.value)} />
+                </span>
+                <Icon name="schedule" />
+              </label>
+            </div>
+            {errors.when && (
+              <p className="field__error" style={{ marginTop: 10 }}>
+                {errors.when}
+              </p>
+            )}
+            <p className="notice" style={{ marginTop: 16 }}>
+              <strong>Sujeito a aprovação</strong>
+              Você acompanha o status em “Meus agendamentos”.
+            </p>
+          </Panel>
+
+          <div className="confirm-bar">
+            <Button type="submit" kind="primary" size="xl" block loading={saving}>
+              Enviar pedido
+            </Button>
           </div>
-        </div>
+        </form>
       </div>
-
-      <div className="confirm-bar">
-        <div className="container form">
-          <Button type="submit" kind="primary" size="xl" block loading={saving}>
-            Confirmar agendamento
-          </Button>
-        </div>
-      </div>
-    </form>
+    </div>
   );
 }

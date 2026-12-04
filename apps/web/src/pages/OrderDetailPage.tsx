@@ -2,22 +2,21 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { formatDateTime, formatMoney, parseDecimal } from '../lib/format';
+import { orderStatus } from '../lib/status';
 import type { Order } from '../lib/types';
 import { useResource } from '../lib/useResource';
 import { Button, IconButton } from '../ui/Button';
 import { useToast } from '../ui/Toast';
 import {
   colors,
-  Info,
+  focusFirstError,
   Message,
   PageHeader,
-  PageSpinner,
   Panel,
+  Skeleton,
   StatusTag,
   TextField,
-  When,
 } from '../ui/ui';
-import { orderStatusColor } from './OperatorHomePage';
 
 interface PieceRow {
   key: number;
@@ -42,18 +41,18 @@ const subtotal = (p: PieceRow) => {
 
 export function OrderDetailPage() {
   const { id = '' } = useParams();
-  const { data: order, error, loading } = useResource(() => api.order(id), [id]);
+  const { data: order, error, loading } = useResource(() => api.order(id), [id], `order:${id}`);
 
   return (
     <div className="page">
       <div className="container">
         <PageHeader
-          title="Detalhe da ordem"
-          subtitle="Dados do serviço e orçamento"
-          back={{ label: 'Voltar para ordens', to: '/operador' }}
+          title={order ? order.nomeCliente : 'Detalhe da ordem'}
+          subtitle={order ? `${order.modeloCarro} · ${order.placa}` : undefined}
+          back={{ label: 'Agendamentos', to: '/operador' }}
         />
         {loading && !order ? (
-          <PageSpinner />
+          <Skeleton count={2} height={260} />
         ) : error || !order ? (
           <Message
             icon="error"
@@ -73,34 +72,32 @@ export function OrderDetailPage() {
 }
 
 function InfoPanel({ order }: { order: Order }) {
-  const color = orderStatusColor(order.status);
+  const status = orderStatus[order.status];
   return (
-    <Panel title="Ordem de serviço" trailing={<StatusTag label={order.status} color={color} />}>
-      <h2 className="card__title" style={{ fontSize: 40, marginBottom: 24 }}>
-        {order.nomeCliente}
-      </h2>
-      <div className="detail-row">
-        <Info label="Modelo" value={order.modeloCarro || '-'} />
-      </div>
-      <div className="detail-row">
-        <Info label="Placa" value={order.placa || '-'} plate />
-      </div>
-      <div className="detail-row">
-        <Info label="Combustível" value={order.tipoCombustivel || '-'} />
-      </div>
-      <div className="detail-row">
-        <Info label="Serviço" value={order.servicoExecutar || '-'} />
-      </div>
-      <div className="detail-row info">
-        <span className="label">Agendamento</span>
-        <When>{formatDateTime(order.dataAgendamento) ?? 'Data não informada'}</When>
-      </div>
+    <Panel title="Ordem de serviço" trailing={<StatusTag label={status.label} color={status.color} />}>
+      <dl className="dl">
+        <dt>Cliente</dt>
+        <dd>{order.nomeCliente}</dd>
+        <dt>Modelo</dt>
+        <dd>{order.modeloCarro || '-'}</dd>
+        <dt>Placa</dt>
+        <dd>
+          <span className="plate">{order.placa || '-'}</span>
+        </dd>
+        <dt>Combustível</dt>
+        <dd>{order.tipoCombustivel || '-'}</dd>
+        <dt>Serviço</dt>
+        <dd>{order.servicoExecutar || '-'}</dd>
+        <dt>Agendamento</dt>
+        <dd className="num">{formatDateTime(order.dataAgendamento)?.replace('  •  ', ' às ') ?? 'Não informado'}</dd>
+      </dl>
     </Panel>
   );
 }
 
 function BudgetPanel({ order }: { order: Order }) {
   const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
   const nextKey = useRef(1);
   const makeRow = (p?: Partial<PieceRow>): PieceRow => ({
     key: nextKey.current++,
@@ -113,20 +110,30 @@ function BudgetPanel({ order }: { order: Order }) {
   const [labor, setLabor] = useState('0');
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     setPieces(
       order.pecasUtilizadas.map((p) =>
         makeRow({
           descricao: p.descricao,
-          quantidade: String(p.quantidade),
-          valorUnitario: String(p.valorUnitario),
+          quantidade: String(p.quantidade).replace('.', ','),
+          valorUnitario: String(p.valorUnitario).replace('.', ','),
         }),
       ),
     );
-    setLabor(String(order.valorMaoDeObra ?? 0));
+    setLabor(String(order.valorMaoDeObra ?? 0).replace('.', ','));
+    setDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.id]);
+
+  // Avisa antes de sair da página com alterações não salvas.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   const partsTotal = useMemo(() => {
     let total = 0;
@@ -139,11 +146,21 @@ function BudgetPanel({ order }: { order: Order }) {
   }, [pieces]);
 
   const laborValue = parseAmount(labor);
-  const total =
-    partsTotal === null || laborValue === null ? null : partsTotal + laborValue;
+  const total = partsTotal === null || laborValue === null ? null : partsTotal + laborValue;
 
   function update(key: number, patch: Partial<PieceRow>) {
+    setDirty(true);
     setPieces((current) => current.map((p) => (p.key === key ? { ...p, ...patch } : p)));
+  }
+
+  function addPiece() {
+    setDirty(true);
+    setPieces((current) => [...current, makeRow()]);
+    // Leva o foco para a descrição da peça nova.
+    requestAnimationFrame(() => {
+      const inputs = formRef.current?.querySelectorAll<HTMLInputElement>('.piece input');
+      inputs?.[inputs.length - 3]?.focus();
+    });
   }
 
   async function save(event: FormEvent) {
@@ -154,13 +171,11 @@ function BudgetPanel({ order }: { order: Order }) {
     const valid =
       laborValue !== null &&
       pieces.every(
-        (p) =>
-          p.descricao.trim() &&
-          parseQuantity(p.quantidade) !== null &&
-          parseAmount(p.valorUnitario) !== null,
+        (p) => p.descricao.trim() && parseQuantity(p.quantidade) !== null && parseAmount(p.valorUnitario) !== null,
       );
     if (!valid || total === null || !Number.isFinite(total)) {
-      toast('Confira os valores do orçamento antes de salvar.', 'error');
+      toast('Confira os campos marcados antes de salvar.', 'error');
+      focusFirstError(formRef.current ?? document);
       return;
     }
 
@@ -174,12 +189,11 @@ function BudgetPanel({ order }: { order: Order }) {
           valorUnitario: parseAmount(p.valorUnitario)!,
         })),
       });
-      toast('Orçamento salvo com sucesso.', 'success');
+      setDirty(false);
+      toast('Orçamento salvo.', 'success');
     } catch (error) {
       toast(
-        `Não foi possível salvar o orçamento: ${
-          error instanceof ApiError ? error.message : 'erro inesperado'
-        }`,
+        `Não foi possível salvar o orçamento: ${error instanceof ApiError ? error.message : 'erro inesperado'}`,
         'error',
       );
     } finally {
@@ -188,120 +202,103 @@ function BudgetPanel({ order }: { order: Order }) {
   }
 
   return (
-    <Panel title="Orçamento do serviço">
-      <form onSubmit={save} noValidate>
-        <div className="wrap" style={{ justifyContent: 'space-between', gap: 12 }}>
-          <h3 className="piece__title">PEÇAS UTILIZADAS</h3>
-          <Button
-            kind="accent"
-            icon="add"
-            disabled={saving}
-            onClick={() => setPieces((current) => [...current, makeRow()])}
-          >
+    <Panel title="Orçamento" subtitle="Peças e mão de obra. O total é conferido pelo servidor ao salvar.">
+      <form ref={formRef} onSubmit={save} noValidate>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+          <h3 className="section-title">
+            Peças <span className="muted">({pieces.length})</span>
+          </h3>
+          <Button kind="accent" icon="add" disabled={saving} onClick={addPiece}>
             Adicionar peça
           </Button>
         </div>
 
-        <div style={{ marginTop: 14 }}>
-          {pieces.length === 0 ? (
-            <p className="empty-box">Nenhuma peça adicionada.</p>
-          ) : (
-            pieces.map((piece, index) => {
-              const value = subtotal(piece);
-              return (
-                <div className="piece" key={piece.key}>
-                  <div className="piece__head">
-                    <span className="piece__title">
-                      PEÇA {String(index + 1).padStart(2, '0')}
-                    </span>
-                    <span className="piece__subtotal">
-                      SUBTOTAL {value === null ? '—' : formatMoney(value)}
-                    </span>
-                    <IconButton
-                      icon="trash"
-                      kind="danger"
-                      label="Remover peça"
-                      disabled={saving}
-                      onClick={() =>
-                        setPieces((current) => current.filter((p) => p.key !== piece.key))
-                      }
-                    />
-                  </div>
-                  <TextField
-                    label="Descrição / nome da peça"
-                    value={piece.descricao}
-                    onChange={(e) => update(piece.key, { descricao: e.target.value })}
-                    error={
-                      submitted && !piece.descricao.trim()
-                        ? 'Informe a descrição da peça.'
-                        : null
-                    }
+        {pieces.length === 0 ? (
+          <p className="empty-box">Nenhuma peça. Use “Adicionar peça” ou salve só a mão de obra.</p>
+        ) : (
+          pieces.map((piece, index) => {
+            const value = subtotal(piece);
+            return (
+              <fieldset className="piece" key={piece.key} style={{ margin: 0 }}>
+                <legend className="visually-hidden">Peça {index + 1}</legend>
+                <div className="piece__head">
+                  <span className="piece__title" aria-hidden="true">
+                    Peça {index + 1}
+                  </span>
+                  <span className="piece__subtotal">{value === null ? '—' : formatMoney(value)}</span>
+                  <IconButton
+                    icon="trash"
+                    kind="danger"
+                    label={`Remover peça ${index + 1}`}
+                    disabled={saving}
+                    onClick={() => {
+                      setDirty(true);
+                      setPieces((current) => current.filter((p) => p.key !== piece.key));
+                    }}
                   />
-                  <div className="grid-2" style={{ marginTop: 14 }}>
-                    <TextField
-                      label="Quantidade"
-                      inputMode="decimal"
-                      value={piece.quantidade}
-                      onChange={(e) => update(piece.key, { quantidade: e.target.value })}
-                      error={
-                        submitted && parseQuantity(piece.quantidade) === null
-                          ? 'Informe uma quantidade positiva.'
-                          : null
-                      }
-                    />
-                    <TextField
-                      label="Preço unitário"
-                      inputMode="decimal"
-                      suffix="R$"
-                      value={piece.valorUnitario}
-                      onChange={(e) => update(piece.key, { valorUnitario: e.target.value })}
-                      error={
-                        submitted && parseAmount(piece.valorUnitario) === null
-                          ? 'Informe um valor numérico não negativo.'
-                          : null
-                      }
-                    />
-                  </div>
                 </div>
-              );
-            })
-          )}
-        </div>
+                <TextField
+                  label="Descrição"
+                  value={piece.descricao}
+                  onChange={(e) => update(piece.key, { descricao: e.target.value })}
+                  error={submitted && !piece.descricao.trim() ? 'Informe a descrição da peça.' : null}
+                />
+                <div className="grid-2" style={{ marginTop: 12 }}>
+                  <TextField
+                    label="Quantidade"
+                    inputMode="decimal"
+                    value={piece.quantidade}
+                    onChange={(e) => update(piece.key, { quantidade: e.target.value })}
+                    error={submitted && parseQuantity(piece.quantidade) === null ? 'Quantidade maior que zero.' : null}
+                  />
+                  <TextField
+                    label="Preço unitário"
+                    inputMode="decimal"
+                    suffix="R$"
+                    value={piece.valorUnitario}
+                    onChange={(e) => update(piece.key, { valorUnitario: e.target.value })}
+                    error={submitted && parseAmount(piece.valorUnitario) === null ? 'Valor inválido.' : null}
+                  />
+                </div>
+              </fieldset>
+            );
+          })
+        )}
 
-        <div className="grid-2" style={{ marginTop: 24, alignItems: 'end' }}>
-          <div className="amount-box">
-            <span className="label" style={{ flex: 1 }}>
-              Valor das peças
-            </span>
-            <span className="display">
-              {partsTotal === null ? '—' : formatMoney(partsTotal)}
-            </span>
-          </div>
+        <div style={{ marginTop: 18 }}>
           <TextField
-            label="Valor da mão de obra"
+            label="Mão de obra"
             inputMode="decimal"
             suffix="R$"
             value={labor}
-            onChange={(e) => setLabor(e.target.value)}
-            error={
-              submitted && laborValue === null
-                ? 'Informe um valor numérico não negativo.'
-                : null
-            }
+            onChange={(e) => {
+              setDirty(true);
+              setLabor(e.target.value);
+            }}
+            error={submitted && laborValue === null ? 'Informe um valor maior ou igual a zero.' : null}
           />
         </div>
 
-        <div className="total-box">
-          <span className="label" style={{ flex: 1, fontSize: 12 }}>
-            Total do orçamento
-          </span>
-          <span className="display">{total === null ? '—' : formatMoney(total)}</span>
+        <div className="summary" aria-live="polite">
+          <div className="summary__row">
+            <span className="muted">Peças</span>
+            <span>{partsTotal === null ? '—' : formatMoney(partsTotal)}</span>
+          </div>
+          <div className="summary__row">
+            <span className="muted">Mão de obra</span>
+            <span>{laborValue === null ? '—' : formatMoney(laborValue)}</span>
+          </div>
+          <div className="summary__row summary__row--total">
+            <span style={{ fontWeight: 600 }}>Total</span>
+            <span className="display">{total === null ? '—' : formatMoney(total)}</span>
+          </div>
         </div>
 
-        <div style={{ marginTop: 18 }}>
-          <Button type="submit" kind="primary" size="xl" block loading={saving}>
+        <div className="row" style={{ gap: 12, marginTop: 16 }}>
+          <Button type="submit" kind="primary" size="lg" loading={saving} style={{ flex: 1 }}>
             Salvar orçamento
           </Button>
+          {dirty && !saving && <span className="muted">Alterações não salvas</span>}
         </div>
       </form>
     </Panel>

@@ -49,6 +49,14 @@ export interface Budget {
   status: BudgetStatus;
 }
 
+export interface Overview {
+  orders: Record<OrderStatus, number>;
+  upcoming: Order[];
+  recentReports: DynoReport[];
+  dynoTests: number;
+  pendingUsers: number | null;
+}
+
 export interface DynoReport {
   id: string;
   vehicle: string;

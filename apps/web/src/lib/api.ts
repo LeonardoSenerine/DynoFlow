@@ -4,6 +4,7 @@ import type {
   DynoReport,
   Order,
   OrderStatus,
+  Overview,
   Piece,
   UserProfile,
 } from './types';
@@ -130,6 +131,8 @@ export const api = {
     request<Budget>(`/budgets/${encodeURIComponent(id)}/send`, {
       method: 'PATCH',
     }),
+
+  overview: () => request<Overview>('/stats/overview'),
 
   dynoReports: () => request<DynoReport[]>('/dyno-reports'),
   createDynoReport: (body: {

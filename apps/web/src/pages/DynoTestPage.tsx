@@ -1,25 +1,20 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { api, ApiError } from '../lib/api';
-import {
-  decodeDynoFile,
-  DynoFormatError,
-  parseDynoData,
-  peaks,
-  type DynoReading,
-} from '../lib/dynoParser';
+import { decodeDynoFile, DynoFormatError, parseDynoData, peaks, type DynoReading } from '../lib/dynoParser';
 import { Button } from '../ui/Button';
 import { useToast } from '../ui/Toast';
 import { PageHeader, Panel } from '../ui/ui';
 
 const MAX_RPM = 8000;
 const RPM_STEP = 220;
+const ZERO: DynoReading = { rpm: 0, torque: 0, power: 0 };
 
 export function DynoTestPage() {
   const toast = useToast();
   const timer = useRef<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const [current, setCurrent] = useState<DynoReading>({ rpm: 0, torque: 0, power: 0 });
+  const [current, setCurrent] = useState<DynoReading>(ZERO);
   const [readings, setReadings] = useState<DynoReading[]>([]);
   const [scale, setScale] = useState<DynoReading[]>([]);
   const [running, setRunning] = useState(false);
@@ -35,12 +30,16 @@ export function DynoTestPage() {
   };
   useEffect(() => stop, []);
 
+  function reset() {
+    stop();
+    setCurrent(ZERO);
+    setReadings([]);
+  }
+
   /** Simulação: sobe o RPM até 8000. */
   function startSimulation() {
     if (running || importing) return;
-    stop();
-    setCurrent({ rpm: 0, torque: 0, power: 0 });
-    setReadings([]);
+    reset();
     setScale([]);
     setExact(false);
     setFileName(null);
@@ -70,16 +69,13 @@ export function DynoTestPage() {
       const data = parseDynoData(text);
       const peak = peaks(data.readings);
 
-      stop();
-      setCurrent({ rpm: 0, torque: 0, power: 0 });
-      setReadings([]);
+      reset();
       setScale(data.readings);
       setExact(true);
       setFileName(file.name);
       setVehicle(data.vehicle);
       setPlate(data.plate);
       setRunning(true);
-      toast(`Reproduzindo os dados de ${file.name}.`);
 
       let index = 0;
       timer.current = window.setInterval(() => {
@@ -100,12 +96,10 @@ export function DynoTestPage() {
             peakRpm: peak.rpm,
             fileName: file.name,
           })
-          .then(() => toast('Teste salvo no histórico com sucesso!', 'success'))
+          .then(() => toast('Teste salvo no histórico.', 'success'))
           .catch((error) =>
             toast(
-              `O teste não foi salvo no histórico: ${
-                error instanceof ApiError ? error.message : 'erro inesperado'
-              }`,
+              `O teste não foi salvo no histórico: ${error instanceof ApiError ? error.message : 'erro inesperado'}`,
               'error',
             ),
           );
@@ -113,7 +107,7 @@ export function DynoTestPage() {
     } catch (error) {
       toast(
         error instanceof DynoFormatError
-          ? `Não foi possível importar os dados: ${error.message}`
+          ? `Não foi possível importar: ${error.message}`
           : 'Falha ao abrir o arquivo.',
         'error',
       );
@@ -122,53 +116,61 @@ export function DynoTestPage() {
     }
   }
 
-  const fmt = (value: number) => (exact ? String(value) : value.toFixed(1));
+  const fmt = (value: number) => (exact ? value.toLocaleString('pt-BR') : value.toFixed(1).replace('.', ','));
+  const finished = !running && readings.length > 0;
 
   return (
     <div className="page">
       <div className="container">
         <PageHeader
           title="Teste de dinamômetro"
-          back={{ label: 'Voltar ao painel', to: '/operador' }}
           subtitle={
-            <>
-              <span className="label" style={{ color: running ? 'var(--orange)' : undefined, fontSize: 13 }}>
-                {running ? 'Teste em andamento' : 'Painel de teste'}
+            vehicle || plate
+              ? [vehicle, plate && `placa ${plate}`].filter(Boolean).join(' · ')
+              : 'Simule uma puxada ou importe o arquivo exportado pelo dinamômetro (CSV ou TXT).'
+          }
+          actions={
+            running ? (
+              <span className="live" role="status">
+                Teste em andamento
               </span>
-              {(vehicle || plate) && (
-                <span style={{ display: 'block', marginTop: 6, color: 'var(--paper)' }}>
-                  {[vehicle, plate && `Placa: ${plate}`].filter(Boolean).join(' - ')}
-                </span>
-              )}
-            </>
+            ) : finished ? (
+              <span className="muted" role="status">
+                {fileName ? `Picos de ${fileName}` : 'Simulação concluída'}
+              </span>
+            ) : null
           }
         />
 
         <div className="metrics">
-          <Metric title="RPM" value={String(current.rpm)} unit="rpm" progress={current.rpm / MAX_RPM} />
-          <Metric title="Torque" value={fmt(current.torque)} unit="Kgf.m" progress={current.torque / 35} />
+          <Metric title="Rotação" value={current.rpm.toLocaleString('pt-BR')} unit="rpm" progress={current.rpm / MAX_RPM} />
+          <Metric title="Torque" value={fmt(current.torque)} unit="kgfm" progress={current.torque / 35} />
           <Metric
             title="Potência"
             value={fmt(current.power)}
-            unit="CV"
-            color="var(--orange)"
+            unit="cv"
+            tone="var(--orange)"
             progress={current.power / ((MAX_RPM * 35) / 716.2)}
           />
         </div>
 
-        <div style={{ marginTop: 16 }}>
-          <Panel title="Curva do dinamômetro">
+        <div style={{ marginTop: 12 }}>
+          <Panel
+            title="Curva"
+            trailing={
+              <div className="legend" style={{ marginTop: 0 }}>
+                <span className="legend__item">
+                  <span className="legend__mark" style={{ background: 'var(--orange)' }} />
+                  Potência
+                </span>
+                <span className="legend__item">
+                  <span className="legend__mark" style={{ background: 'var(--text)' }} />
+                  Torque
+                </span>
+              </div>
+            }
+          >
             <DynoChart readings={readings} scale={scale} />
-            <div className="wrap" style={{ gap: '8px 24px', marginTop: 14 }}>
-              <span className="legend__item">
-                <span className="legend__mark" style={{ background: 'var(--orange)' }} />
-                <span className="label">Potência (CV)</span>
-              </span>
-              <span className="legend__item">
-                <span className="legend__mark" style={{ background: 'var(--paper)' }} />
-                <span className="label">Torque (Kgm)</span>
-              </span>
-            </div>
           </Panel>
         </div>
 
@@ -176,27 +178,26 @@ export function DynoTestPage() {
           <Button
             kind="primary"
             icon={running ? 'more' : 'play'}
-            style={{ fontSize: 28, letterSpacing: 4 }}
             disabled={running || importing}
             onClick={startSimulation}
           >
-            {running ? 'Testando...' : 'Iniciar teste'}
+            {running ? 'Testando…' : finished ? 'Simular de novo' : 'Simular puxada'}
           </Button>
           <Button
             kind="accent"
             icon="file"
-            style={{ fontSize: 20, letterSpacing: 2 }}
             loading={importing}
             disabled={running}
             onClick={() => fileInput.current?.click()}
           >
-            Importar dados do dyno
+            Importar arquivo do dyno
           </Button>
           <input
             ref={fileInput}
             type="file"
             accept=".csv,.txt,text/csv,text/plain"
             hidden
+            aria-label="Arquivo do dinamômetro"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
@@ -204,12 +205,6 @@ export function DynoTestPage() {
             }}
           />
         </div>
-
-        {fileName && (
-          <p className="muted" style={{ marginTop: 14, fontSize: 13 }}>
-            Picos registrados em {fileName}
-          </p>
-        )}
       </div>
     </div>
   );
@@ -220,50 +215,51 @@ function Metric({
   value,
   unit,
   progress,
-  color = 'var(--paper)',
+  tone = 'var(--text)',
 }: {
   title: string;
   value: string;
   unit: string;
   progress: number;
-  color?: string;
+  tone?: string;
 }) {
-  const width = `${Math.min(Math.max(progress, 0), 1) * 100}%`;
+  const pct = Math.min(Math.max(progress, 0), 1) * 100;
   return (
-    <div className="metric" style={{ '--accent': color } as CSSProperties}>
-      <span className="label" style={{ fontSize: 12 }}>
-        {title}
-      </span>
+    <div className="metric" style={{ '--tone': tone } as CSSProperties}>
+      <span className="label">{title}</span>
       <div className="metric__value">
         <span className="display">{value}</span>
-        <span className="label" style={{ fontSize: 12 }}>
-          {unit}
-        </span>
+        <span className="muted">{unit}</span>
       </div>
-      <div className="progress">
-        <div style={{ width }} />
+      <div className="bar" aria-hidden="true">
+        <span style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
-function DynoChart({ readings, scale }: { readings: DynoReading[]; scale: DynoReading[] }) {
+const DynoChart = memo(function DynoChart({ readings, scale }: { readings: DynoReading[]; scale: DynoReading[] }) {
   const width = 1000;
-  const height = 260;
-  const plot = { left: 44, right: width - 8, top: 8, bottom: height - 24 };
+  const height = 280;
+  const plot = { left: 44, right: width - 8, top: 8, bottom: height - 26 };
   const plotW = plot.right - plot.left;
   const plotH = plot.bottom - plot.top;
   const xValues = scale.length ? scale : readings;
 
-  const minRpm = xValues.length ? Math.min(...xValues.map((r) => r.rpm)) : 0;
-  const maxRpm = xValues.length ? Math.max(...xValues.map((r) => r.rpm)) : 0;
+  let minRpm = Infinity;
+  let maxRpm = 0;
+  let powerMax = 0;
+  let torqueMax = 0;
+  for (const r of xValues) {
+    if (r.rpm < minRpm) minRpm = r.rpm;
+    if (r.rpm > maxRpm) maxRpm = r.rpm;
+    if (r.power > powerMax) powerMax = r.power;
+    if (r.torque > torqueMax) torqueMax = r.torque;
+  }
+  if (!Number.isFinite(minRpm)) minRpm = 0;
   const range = Math.abs(maxRpm - minRpm) < 1 ? 1 : maxRpm - minRpm;
-  const top = (values: number[]) => {
-    const max = Math.max(0, ...values);
-    return max > 0 ? max * 1.05 : 1;
-  };
-  const powerMax = top(xValues.map((r) => r.power));
-  const torqueMax = top(xValues.map((r) => r.torque));
+  powerMax = powerMax > 0 ? powerMax * 1.05 : 1;
+  torqueMax = torqueMax > 0 ? torqueMax * 1.05 : 1;
   const clamp = (v: number) => Math.min(Math.max(v, 0), 1);
 
   const series = (pick: (r: DynoReading) => number, max: number) =>
@@ -274,20 +270,29 @@ function DynoChart({ readings, scale }: { readings: DynoReading[]; scale: DynoRe
 
   const lines = [
     { points: series((r) => r.power, powerMax), color: 'var(--orange)' },
-    { points: series((r) => r.torque, torqueMax), color: 'var(--paper)' },
+    { points: series((r) => r.torque, torqueMax), color: 'var(--text)' },
   ];
+  const last = readings[readings.length - 1];
 
   return (
-    <svg className="chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Curva de potência e torque">
+    <svg
+      className="chart-svg"
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={
+        last
+          ? `Curva de potência e torque até ${last.rpm} rpm. Potência atual ${last.power.toFixed(1)} cv, torque ${last.torque.toFixed(1)} kgfm.`
+          : 'Gráfico vazio, aguardando dados do dinamômetro.'
+      }
+    >
       {[0, 1, 2, 3, 4].map((d) => {
         const y = plot.top + (plotH * d) / 4;
         const x = plot.left + (plotW * d) / 4;
         return (
           <g key={d}>
-            <line x1={plot.left} x2={plot.right} y1={y} y2={y} stroke={d === 4 ? 'rgb(140 140 134 / 50%)' : 'var(--line)'} />
-            <line x1={x} x2={x} y1={plot.top} y2={plot.bottom} stroke={d === 0 ? 'rgb(140 140 134 / 50%)' : 'var(--line)'} />
+            <line x1={plot.left} x2={plot.right} y1={y} y2={y} stroke="var(--line)" />
             {xValues.length > 0 && (
-              <text x={x} y={plot.bottom + 17} textAnchor="middle" fontSize="10" fill="var(--muted)">
+              <text x={x} y={plot.bottom + 19} textAnchor="middle" fontSize="12" fill="var(--text-3)">
                 {Math.round(minRpm + (range * d) / 4)}
               </text>
             )}
@@ -295,26 +300,27 @@ function DynoChart({ readings, scale }: { readings: DynoReading[]; scale: DynoRe
         );
       })}
       {readings.length === 0 ? (
-        <text x={plot.left + plotW / 2} y={plot.top + plotH / 2} textAnchor="middle" fontSize="12" fill="var(--muted)">
-          Aguardando dados do dinamômetro
+        <text x={plot.left + plotW / 2} y={plot.top + plotH / 2} textAnchor="middle" fontSize="14" fill="var(--text-3)">
+          Aguardando dados
         </text>
       ) : (
         lines.map((line, i) => {
-          const last = line.points[line.points.length - 1];
+          const end = line.points[line.points.length - 1];
           return (
             <g key={i}>
               <polyline
                 points={line.points.map((p) => `${p.x},${p.y}`).join(' ')}
                 fill="none"
                 stroke={line.color}
-                strokeWidth="3"
-                strokeLinejoin="miter"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                strokeLinecap="round"
               />
-              <rect x={last.x - 4.5} y={last.y - 4.5} width="9" height="9" fill={line.color} />
+              <circle cx={end.x} cy={end.y} r="4.5" fill={line.color} />
             </g>
           );
         })
       )}
     </svg>
   );
-}
+});

@@ -93,14 +93,20 @@ exceto as marcadas como públicas.
 | Endereço | Tela | Quem |
 |---|---|---|
 | `/login`, `/cadastro` | Entrar e criar conta | todos |
-| `/cliente` | Novo agendamento | cliente |
+| `/painel` | Visão geral com números reais (agenda, status, testes) | operador, admin |
 | `/operador` | Agendamentos (pendentes/aprovados/recusados) | operador, admin |
 | `/operador/ordens/:id` | Detalhe da ordem e orçamento | operador, admin |
 | `/operador/dinamometro` | Teste de dinamômetro (simulação ou arquivo CSV/TXT) | operador, admin |
 | `/operador/historico` | Histórico de testes | operador, admin |
-| `/admin` | Painel gerencial | admin |
-| `/admin/pendentes` | Cadastros pendentes | admin |
+| `/admin/pendentes` | Cadastros aguardando liberação | admin |
 | `/admin/orcamentos` | Orçamentos | admin |
+| `/admin/financeiro` | Financeiro (dados de exemplo) | admin |
+| `/cliente` | Novo agendamento | cliente |
+| `/cliente/agendamentos` | Meus agendamentos | cliente |
+
+As telas internas ficam dentro de um menu lateral (gaveta no celular). Cada
+tela é baixada sob demanda e os dados de uma tela já visitada aparecem na hora
+enquanto são atualizados em segundo plano.
 
 ## Publicar
 

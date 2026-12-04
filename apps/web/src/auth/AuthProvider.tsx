@@ -127,9 +127,8 @@ export function useAuth(): AuthState {
 export function homeFor(role: Role | null | undefined): string {
   switch (role) {
     case 'admin':
-      return '/admin';
     case 'operador':
-      return '/operador';
+      return '/painel';
     case 'cliente':
       return '/cliente';
     default:

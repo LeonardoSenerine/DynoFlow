@@ -1,37 +1,32 @@
-import { useState, type CSSProperties } from 'react';
-import { useNavigate } from 'react-router';
-import { useAuth } from '../auth/AuthProvider';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { orderStatus } from '../lib/status';
 import type { Order, OrderStatus } from '../lib/types';
 import { useResource } from '../lib/useResource';
 import { Button } from '../ui/Button';
+import { Icon } from '../ui/Icon';
 import { useToast } from '../ui/Toast';
-import { colors, Info, Message, PageHeader, PageSpinner, StatusTag, When } from '../ui/ui';
+import { colors, Message, PageHeader, Panel, Skeleton, StatusTag } from '../ui/ui';
 
-const tabs: { label: string; value: OrderStatus }[] = [
-  { label: 'Pendentes', value: 'pendente' },
-  { label: 'Aprovados', value: 'aprovado' },
-  { label: 'Recusados', value: 'recusado' },
-];
-
-export function orderStatusColor(status: OrderStatus): string {
-  if (status === 'aprovado') return colors.green;
-  if (status === 'recusado') return colors.error;
-  return colors.orange;
-}
+const tabs: OrderStatus[] = ['pendente', 'aprovado', 'recusado'];
+const tabLabel: Record<OrderStatus, string> = {
+  pendente: 'Pendentes',
+  aprovado: 'Aprovados',
+  recusado: 'Recusados',
+};
 
 export function OperatorHomePage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const { signOut } = useAuth();
   const [filter, setFilter] = useState<OrderStatus>('pendente');
   const [updating, setUpdating] = useState<Set<string>>(new Set());
-  const [signingOut, setSigningOut] = useState(false);
 
-  const { data: orders, error, loading, reload } = useResource(
+  const { data: orders, setData, error, loading, reload } = useResource(
     () => api.orders(filter),
     [filter],
+    `orders:${filter}`,
   );
 
   async function decide(order: Order, status: 'aprovado' | 'recusado') {
@@ -39,13 +34,15 @@ export function OperatorHomePage() {
     setUpdating((current) => new Set(current).add(order.id));
     try {
       await api.updateOrderStatus(order.id, status);
-      toast(status === 'aprovado' ? 'Agendamento aprovado.' : 'Agendamento recusado.', 'success');
-      await reload();
+      // Sai da lista na hora; a próxima visita já busca do servidor.
+      setData((current) => current?.filter((o) => o.id !== order.id) ?? null);
+      toast(
+        `${order.nomeCliente}: agendamento ${status === 'aprovado' ? 'aprovado' : 'recusado'}.`,
+        'success',
+      );
     } catch (err) {
       toast(
-        `Não foi possível atualizar o agendamento: ${
-          err instanceof ApiError ? err.message : 'erro inesperado'
-        }`,
+        `Não foi possível atualizar: ${err instanceof ApiError ? err.message : 'erro inesperado'}`,
         'error',
       );
     } finally {
@@ -57,143 +54,130 @@ export function OperatorHomePage() {
     }
   }
 
-  async function logout() {
-    setSigningOut(true);
-    try {
-      await signOut();
-      navigate('/login', { replace: true });
-    } catch {
-      toast('Não foi possível sair da conta.', 'error');
-      setSigningOut(false);
-    }
-  }
-
   return (
     <div className="page">
       <div className="container">
         <PageHeader
-          title="Painel do operador"
-          subtitle="Gerencie agendamentos e testes"
+          title="Agendamentos"
+          subtitle="Aprove os pedidos e monte o orçamento de cada carro."
           actions={
-            <Button icon="logout" disabled={signingOut} onClick={() => void logout()}>
-              {signingOut ? 'Saindo...' : 'Sair'}
+            <Button kind="accent" icon="speed" onClick={() => navigate('/operador/dinamometro')}>
+              Teste de dinamômetro
             </Button>
           }
         />
 
-        <div className="wrap" style={{ marginBottom: 20 }}>
-          {tabs.map((tab) => (
-            <Button
-              key={tab.value}
-              kind="tab"
-              selected={filter === tab.value}
-              style={{ fontSize: 20, letterSpacing: 2, paddingInline: 22 }}
-              onClick={() => setFilter(tab.value)}
-            >
-              {tab.label}
-            </Button>
-          ))}
-          <span style={{ width: 6 }} />
-          <Button kind="accent" icon="speed" onClick={() => navigate('/operador/dinamometro')}>
-            Teste de dinamômetro
-          </Button>
-          <Button icon="history" onClick={() => navigate('/operador/historico')}>
-            Histórico de testes
-          </Button>
+        <div className="wrap" style={{ marginBottom: 14, justifyContent: 'space-between' }}>
+          <div className="segmented" role="group" aria-label="Filtrar por status">
+            {tabs.map((tab) => (
+              <Button key={tab} kind="tab" selected={filter === tab} onClick={() => setFilter(tab)}>
+                {tabLabel[tab]}
+              </Button>
+            ))}
+          </div>
+          {orders && (
+            <p className="muted" aria-live="polite">
+              {orders.length} {orders.length === 1 ? 'agendamento' : 'agendamentos'}
+            </p>
+          )}
         </div>
 
         {loading && !orders ? (
-          <PageSpinner />
+          <Skeleton count={4} height={64} />
         ) : error ? (
           <Message
             icon="error"
             color={colors.error}
             title="Não foi possível carregar"
             detail={error}
+            action={<Button onClick={() => void reload()}>Tentar de novo</Button>}
           />
         ) : !orders?.length ? (
           <Message
             icon="car"
-            title="Nenhum agendamento"
-            detail="Não há registros nesta lista."
+            title={`Nenhum agendamento ${tabLabel[filter].toLowerCase().replace(/s$/, '')}`}
+            detail="Quando houver, ele aparece aqui."
           />
         ) : (
-          <>
-            <p className="label count">
-              {orders.length} {orders.length === 1 ? 'agendamento' : 'agendamentos'}
-            </p>
-            <div className="list">
-              {orders.map((order) => (
-                <OrderCard
-                  key={order.id}
-                  order={order}
-                  busy={updating.has(order.id)}
-                  onOpen={() => navigate(`/operador/ordens/${order.id}`)}
-                  onApprove={() => void decide(order, 'aprovado')}
-                  onRefuse={() => void decide(order, 'recusado')}
-                />
-              ))}
+          <Panel flush>
+            <div className="table-wrap">
+              <table className="table table--cards">
+                <caption className="visually-hidden">Agendamentos {tabLabel[filter].toLowerCase()}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Cliente</th>
+                    <th scope="col">Placa</th>
+                    <th scope="col">Serviço</th>
+                    <th scope="col">Data</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className="right">
+                      <span className="visually-hidden">Ações</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orders.map((order) => {
+                    const busy = updating.has(order.id);
+                    const status = orderStatus[order.status];
+                    return (
+                      <tr key={order.id}>
+                        <td>
+                          <Link
+                            to={`/operador/ordens/${order.id}`}
+                            className="strong"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            {order.nomeCliente}
+                          </Link>
+                          <span className="sub">
+                            {order.modeloCarro} · {order.tipoCombustivel}
+                          </span>
+                        </td>
+                        <td data-label="Placa">
+                          <span className="plate" style={{ fontSize: 15 }}>
+                            {order.placa || '-'}
+                          </span>
+                        </td>
+                        <td data-label="Serviço" style={{ maxWidth: 260 }}>
+                          {order.servicoExecutar || '-'}
+                        </td>
+                        <td data-label="Data" className="num" style={{ whiteSpace: 'nowrap' }}>
+                          {formatDateTime(order.dataAgendamento)?.replace('  •  ', ' · ') ?? '—'}
+                        </td>
+                        <td>
+                          <StatusTag label={status.label} color={status.color} />
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            {order.status === 'pendente' && (
+                              <>
+                                <Button kind="danger" disabled={busy} onClick={() => void decide(order, 'recusado')}>
+                                  Recusar
+                                </Button>
+                                <Button kind="primary" loading={busy} onClick={() => void decide(order, 'aprovado')}>
+                                  Aprovar
+                                </Button>
+                              </>
+                            )}
+                            <Link
+                              to={`/operador/ordens/${order.id}`}
+                              className="btn btn--ghost btn--icon"
+                              aria-label={`Abrir orçamento de ${order.nomeCliente}`}
+                              title="Abrir orçamento"
+                            >
+                              <Icon name="chevronRight" />
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </>
+          </Panel>
         )}
       </div>
     </div>
-  );
-}
-
-function OrderCard({
-  order,
-  busy,
-  onOpen,
-  onApprove,
-  onRefuse,
-}: {
-  order: Order;
-  busy: boolean;
-  onOpen: () => void;
-  onApprove: () => void;
-  onRefuse: () => void;
-}) {
-  const color = orderStatusColor(order.status);
-  return (
-    <article className="card" style={{ '--accent': color } as CSSProperties}>
-      <div className="card__head">
-        <h2 className="card__title">{order.nomeCliente}</h2>
-        <StatusTag label={order.status} color={color} />
-      </div>
-
-      <div className="info-grid">
-        <Info label="Modelo" value={order.modeloCarro || '-'} />
-        <Info label="Placa" value={order.placa || '-'} plate />
-        <Info label="Combustível" value={order.tipoCombustivel || '-'} />
-        <Info label="Serviço" value={order.servicoExecutar || '-'} />
-      </div>
-
-      <hr className="divider" />
-
-      <div className="wrap" style={{ justifyContent: 'space-between', gap: 14 }}>
-        <When>{formatDateTime(order.dataAgendamento) ?? 'DATA NÃO INFORMADA'}</When>
-        <div className="wrap">
-          <Button kind="accent" icon="receipt" onClick={onOpen}>
-            Ver orçamento
-          </Button>
-          {order.status === 'pendente' && (
-            <>
-              <Button kind="danger" disabled={busy} onClick={onRefuse}>
-                Recusar
-              </Button>
-              <Button
-                kind="primary"
-                loading={busy}
-                style={{ fontSize: 20, paddingInline: 24 }}
-                onClick={onApprove}
-              >
-                Aprovar
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-    </article>
   );
 }
